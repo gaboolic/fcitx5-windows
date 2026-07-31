@@ -118,6 +118,12 @@ bool PipeImeEngine::tryLaunchPipeServerProcess() const {
         ReleaseMutex(mx);
         return true;
     }
+    if (GetLastError() == ERROR_PIPE_BUSY) {
+        // A server instance already exists but is busy serving another
+        // client; launching a second server is pointless (singleton mutex).
+        ReleaseMutex(mx);
+        return true;
+    }
     const auto exe = imePipeServerExePath();
     if (exe.empty()) {
         tsfTrace("PipeImeEngine: cannot resolve Fcitx5ImePipeServer.exe path");
@@ -171,7 +177,14 @@ bool PipeImeEngine::ensurePipeConnectedUnlocked() const {
             pipe_ = h;
             return true;
         }
-        if (attempt == 0) {
+        const DWORD err = GetLastError();
+        if (err == ERROR_PIPE_BUSY) {
+            // All server instances are busy; block until one becomes free
+            // instead of giving up after a few blind retries.
+            if (WaitNamedPipeW(path.c_str(), 2000)) {
+                continue;
+            }
+        } else if (attempt == 0) {
             tryLaunchPipeServerProcess();
         }
     }

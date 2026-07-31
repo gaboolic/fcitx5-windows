@@ -10,13 +10,21 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
 
 using fcitx::ImeEngine;
 using fcitx::ImeIpcOpcode;
+
+// The fcitx Instance and its libuv event loop are not thread-safe. Every
+// connection runs on its own thread, but all engine access is serialized
+// through this mutex so addon/input-method state is only touched by one
+// thread at a time.
+std::mutex gCoreMutex;
 
 bool eatU32(const std::uint8_t *&p, const std::uint8_t *e, std::uint32_t *o) {
     if (static_cast<std::size_t>(e - p) < 4) {
@@ -183,7 +191,9 @@ std::vector<std::uint8_t> handleRequest(ImeEngine *eng, ImeIpcOpcode op,
         if (!eatUtf8(p, end, &name) || p != end) {
             return fcitx::imeIpcEncodeErrorResponse(1);
         }
-        eng->activateProfileInputMethod(name);
+        if (!eng->activateProfileInputMethod(name)) {
+            return fcitx::imeIpcEncodeErrorResponse(4);
+        }
         break;
     }
     case ImeIpcOpcode::ActivateTrayStatusAction: {
@@ -232,9 +242,58 @@ std::vector<std::uint8_t> handleRequest(ImeEngine *eng, ImeIpcOpcode op,
     return fcitx::imeIpcEncodeSuccessResponse(eng, drain, flags);
 }
 
+void serveClientConnection(HANDLE h, fcitx::Fcitx5ImePipeShared *shared) {
+    auto session = std::make_unique<fcitx::Fcitx5ImeEngine>();
+    {
+        std::lock_guard<std::mutex> lock(gCoreMutex);
+        if (!session->initAsPipeSession(shared)) {
+            DisconnectNamedPipe(h);
+            CloseHandle(h);
+            return;
+        }
+    }
+    ImeEngine *eng = session.get();
+    try {
+        for (;;) {
+            fcitx::ImeIpcFrameHeader qh = {};
+            if (!fcitx::imeIpcReadAll(h, &qh, sizeof(qh))) {
+                break;
+            }
+            if (qh.magic != fcitx::kImeIpcFrameMagic ||
+                qh.version != fcitx::kImeIpcVersion ||
+                qh.bodySize > fcitx::kImeIpcMaxPacket) {
+                break;
+            }
+            std::vector<std::uint8_t> body(qh.bodySize);
+            if (qh.bodySize > 0 &&
+                !fcitx::imeIpcReadAll(h, body.data(), qh.bodySize)) {
+                break;
+            }
+            const auto opc = static_cast<ImeIpcOpcode>(qh.opcodeOrStatus);
+            std::vector<std::uint8_t> resp;
+            {
+                std::lock_guard<std::mutex> lock(gCoreMutex);
+                resp = handleRequest(eng, opc, body.data(), body.size());
+            }
+            if (resp.empty() ||
+                !fcitx::imeIpcWriteAll(h, resp.data(), resp.size())) {
+                break;
+            }
+        }
+    } catch (...) {
+        fcitx::tsfTrace("Fcitx5ImePipeServer connection thread exception");
+    }
+    {
+        std::lock_guard<std::mutex> lock(gCoreMutex);
+        session.reset();
+    }
+    DisconnectNamedPipe(h);
+    CloseHandle(h);
+}
+
 void serveLoop(fcitx::Fcitx5ImePipeShared *shared) {
     fcitx::tsfTrace(
-        "Fcitx5ImePipeServer started (one Instance, per-connection session)");
+        "Fcitx5ImePipeServer started (one Instance, thread-per-connection)");
     const std::wstring path = fcitx::imeIpcNamedPipePath();
     for (;;) {
         HANDLE h = CreateNamedPipeW(
@@ -252,38 +311,10 @@ void serveLoop(fcitx::Fcitx5ImePipeShared *shared) {
             CloseHandle(h);
             continue;
         }
-        auto session = std::make_unique<fcitx::Fcitx5ImeEngine>();
-        if (!session->initAsPipeSession(shared)) {
-            DisconnectNamedPipe(h);
-            CloseHandle(h);
-            continue;
-        }
-        ImeEngine *eng = session.get();
-        for (;;) {
-            fcitx::ImeIpcFrameHeader qh = {};
-            if (!fcitx::imeIpcReadAll(h, &qh, sizeof(qh))) {
-                break;
-            }
-            if (qh.magic != fcitx::kImeIpcFrameMagic ||
-                qh.version != fcitx::kImeIpcVersion ||
-                qh.bodySize > fcitx::kImeIpcMaxPacket) {
-                break;
-            }
-            std::vector<std::uint8_t> body(qh.bodySize);
-            if (qh.bodySize > 0 &&
-                !fcitx::imeIpcReadAll(h, body.data(), qh.bodySize)) {
-                break;
-            }
-            const auto opc = static_cast<ImeIpcOpcode>(qh.opcodeOrStatus);
-            std::vector<std::uint8_t> resp =
-                handleRequest(eng, opc, body.data(), body.size());
-            if (!fcitx::imeIpcWriteAll(h, resp.data(), resp.size())) {
-                break;
-            }
-        }
-        session.reset();
-        DisconnectNamedPipe(h);
-        CloseHandle(h);
+        // Accept the next client immediately instead of serving this
+        // connection inline, so one app cannot starve the others.
+        std::thread worker(serveClientConnection, h, shared);
+        worker.detach();
     }
 }
 
