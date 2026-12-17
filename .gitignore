@@ -1,0 +1,32 @@
+build
+build-clang
+build-clang-msvc
+build-msvc
+build-run
+build-kbd
+build-smoke
+build-portable
+build-win32-test
+build-ci-test
+build-ipc-test
+stage
+stage-pinyin
+stage-test
+build-pinyin-fcitx
+build-pinyin-libime
+build-pinyin-chinese
+dist
+installer/dist
+install
+.cache
+
+# Local scratch (downloaded upstream sources / shallow clones for patching)
+.tmp-*
+
+# Visual Studio / MSVC
+.vs/
+*.vcxproj.user
+*.vcxproj.filters.user
+
+# User-local CMake
+CMakeUserPresets.json

@@ -1,0 +1,89 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "type": "shell",
+            "label": "Configure (x86_64)",
+            "command": "cmake -B build/x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE='windows-cross/msys2.toolchain.cmake' -DARCH=AMD64",
+            "options": {
+                "env": {
+                    "PATH": "C:/msys64/clang64/bin"
+                }
+            },
+            "group": {
+                "kind": "build"
+            }
+        },
+        {
+            "type": "shell",
+            "label": "Build (x86_64)",
+            "command": "cmake --build build/x86_64",
+            "group": {
+                "kind": "build"
+            }
+        },
+        {
+            "type": "shell",
+            "label": "Install (x86_64)",
+            "command": "cmake --install build/x86_64",
+            "options": {
+                "env": {
+                    "DESTDIR": "dist/x86_64"
+                }
+            },
+            "group": {
+                "kind": "build"
+            }
+        },
+        {
+            "type": "shell",
+            "label": "Configure (arm64)",
+            "command": "cmake -B build/arm64 -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE='windows-cross/msys2.toolchain.cmake' -DARCH=ARM64",
+            "options": {
+                "env": {
+                    "PATH": "C:/msys64/clang64/bin"
+                }
+            },
+            "group": {
+                "kind": "build"
+            }
+        },
+        {
+            "type": "shell",
+            "label": "Build (arm64)",
+            "command": "cmake --build build/arm64",
+            "group": {
+                "kind": "build"
+            }
+        },
+        {
+            "type": "shell",
+            "label": "Install (arm64)",
+            "command": "cmake --install build/arm64",
+            "options": {
+                "env": {
+                    "DESTDIR": "dist/arm64"
+                }
+            },
+            "group": {
+                "kind": "build"
+            }
+        },
+        {
+            "type": "shell",
+            "label": "Format",
+            "command": "./win32/scripts/format.ps1",
+            "group": {
+                "kind": "build"
+            }
+        },
+        {
+            "type": "shell",
+            "label": "Lint",
+            "command": "./win32/scripts/lint.ps1",
+            "group": {
+                "kind": "build"
+            }
+        }
+    ]
+}
